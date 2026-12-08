@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "rootDir": ".",
+    "outDir": "build",
+    "baseUrl": ".",
+    "paths": {
+      "@omniui/core": ["packages/core/src/index.ts"],
+      "@omniui/core/*": ["packages/core/src/*.ts"],
+      "@omniui/web": ["packages/web/src/index.ts"],
+      "@omniui/web/*": ["packages/web/src/*.ts"],
+      "@omniui/codegen": ["packages/codegen/src/index.ts"],
+      "@omniui/codegen/*": ["packages/codegen/src/*.ts"]
+    },
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "exactOptionalPropertyTypes": false,
+    "noEmitOnError": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "declaration": false,
+    "sourceMap": false,
+    "types": ["node"]
+  },
+  "include": ["packages/**/*.ts", "examples/**/*.ts", "tests/**/*.ts"],
+  "exclude": ["node_modules", "build", "examples/**/app.js"]
+}

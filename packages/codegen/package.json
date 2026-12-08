@@ -1,0 +1,21 @@
+{
+  "name": "@omniui/codegen",
+  "version": "0.1.0",
+  "description": "OmniUI build tool: bundles the logic layer into one JS file and exports tokens + element schema.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./bundle": "./src/bundle.ts"
+  },
+  "bin": {
+    "omniui": "./bin/omniui.mjs"
+  },
+  "files": ["src", "bin", "README.md"],
+  "dependencies": {
+    "@omniui/core": "0.1.0",
+    "typescript": "^5.6.3"
+  }
+}

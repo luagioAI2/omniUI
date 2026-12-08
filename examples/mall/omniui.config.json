@@ -1,0 +1,5 @@
+{
+  "entry": "src/app.ts",
+  "theme": "src/theme.ts",
+  "global": "MallApp"
+}

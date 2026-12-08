@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [20, 22]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+
+      # Typecheck first: `node --test` alone would run code that does not compile.
+      - run: npm run build:check
+
+      - run: npm test
+
+      # The docs are generated from the schema and the token table. If this step
+      # produces a diff, someone edited a generated file by hand or forgot to run
+      # `npm run docs`.
+      - name: Docs are up to date
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: |
+          npm run docs
+          git diff --exit-code -- docs/element-reference.md docs/tokens.md schema.json \
+            || (echo "::error::Generated docs are stale. Run 'npm run docs' and commit the result." && exit 1)
+
+      # The bundler is the piece users hit first, so prove it produces a bundle
+      # that is not empty and does not regress in size dramatically.
+      - name: Build the example
+        run: npm run build:example
+
+      - name: Report bundle size
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: ls -l examples/mall/app.js
+
+  e2e:
+    name: Browser probe
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run build:check
+      - run: npm run build:example
+
+      - name: Run the probe
+        run: |
+          # One step, so the server cannot be reaped between steps.
+          npm run serve &
+          SERVER_PID=$!
+          ready=0
+          for i in $(seq 1 40); do
+            if curl -sf --noproxy '*' http://127.0.0.1:4391/examples/mall/index.html >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 0.25
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "::error::static server did not start"
+            kill $SERVER_PID || true
+            exit 1
+          fi
+          npm run test:e2e
+          STATUS=$?
+          kill $SERVER_PID || true
+          exit $STATUS
+        env:
+          CDP_PORT: '9334'

@@ -1,0 +1,23 @@
+node_modules/
+build/
+dist/
+
+# codegen output
+examples/*/app.js
+examples/*/tokens.json
+examples/*/schema.json
+
+# local notes / reverse-engineering scratch
+.notes/
+*.local.md
+
+# internal working documents — the public design docs live in docs/
+AGENTS.md
+.workbuddy-ai/
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

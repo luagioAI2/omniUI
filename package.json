@@ -1,0 +1,30 @@
+{
+  "name": "omniui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A cross-platform UI framework where one TypeScript tree renders on Android, iOS, HarmonyOS and the Web with native widgets.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "packages/codegen",
+    "packages/web"
+  ],
+  "scripts": {
+    "build": "npm run build:check && npm run build:example && npm run docs",
+    "build:check": "tsc -p tsconfig.json",
+    "build:example": "node build/packages/codegen/src/cli.js examples/mall",
+    "docs": "node scripts/gen-docs.mjs",
+    "test": "npm run build:check && node --import ./tests/register.mjs --test \"build/tests/unit/*.test.js\"",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "serve": "node scripts/serve.mjs",
+    "clean": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
