@@ -74,7 +74,7 @@ npm run docs
 ```
 
 Hand-written docs are `architecture.md`, `writing-a-renderer.md` and
-`quicktui-v2-architecture.md`.
+`android-renderer.md`.
 
 ## Tests
 

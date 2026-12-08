@@ -158,8 +158,14 @@ node build/packages/codegen/src/cli.js my-app
 | | |
 | --- | --- |
 | **已可用** | Web 渲染器（DOM）、元素模型、令牌、页面栈、虚拟列表、校验、打包器、codegen CLI、70 个单测、13 步浏览器 e2e |
-| **还没有** | Android / iOS / 鸿蒙渲染器、动画 API、代码分割、npm 发布 |
+| **结构完整，尚未出图** | Android 渲染器：16 种 kind → Kotlin View、QuickJS 宿主、JNI 边界已端到端验证 —— 但还没在真机/模拟器上跑过一帧 |
+| **还没有** | iOS / 鸿蒙渲染器、动画 API、代码分割、npm 发布 |
 | **明确不做** | CSS、声明式 UI、JS 布局引擎、分平台界面代码 |
+
+Android 这一栏我不想打个勾就算了。**已验证**：52 个 Kotlin 类零警告编译、
+C 桥接编译链接并恰好导出 5 个 JNI 符号、bundle 在完全没有 DOM 的环境下能跑、
+20 项检查通过真实 `.so` 驱动 login → hall → create。**未验证**：一个像素都还没在
+真机上画出来。两张清单和一条上游 bug 都写在 `docs/android-renderer.md` 里。
 
 示例商城是真的：登录表单、带分类筛选的虚拟列表大厅、带 spinner 和积分扣减的生成流程。它走的就是将来原生渲染器要走的那条代码路径。
 
@@ -169,6 +175,7 @@ node build/packages/codegen/src/cli.js my-app
 packages/
   core/       元素模型、令牌、运行时、页面栈、校验、schema
   web/        DOM 渲染器 —— 参考实现
+  android/    QuickJS 宿主 + Kotlin View 渲染器
   codegen/    零依赖打包器 + `omniui` CLI
 examples/
   mall/       完整示例，零像素字面量
@@ -176,7 +183,7 @@ tests/
   unit/       App、TokenResolver、VirtualList、validateTree、打包器
   e2e/        通过 DevTools 协议驱动真实 Chrome
 docs/         架构、元素参考、令牌、渲染器规范
-scripts/      文档生成器、静态服务器
+scripts/      文档生成器、图标生成器、静态服务器、无头验证脚本
 ```
 
 ## 文档
@@ -185,7 +192,19 @@ scripts/      文档生成器、静态服务器
 - [元素参考](./docs/element-reference.md) —— 16 种元素，由 schema 生成
 - [设计令牌](./docs/tokens.md) —— 用命名代替数值
 - [实现渲染器](./docs/writing-a-renderer.md) —— 接一个新平台
-- [这套设计怎么来的](./docs/quicktui-v2-architecture.md) —— 逆向分析报告
+- [Android 渲染器](./docs/android-renderer.md) —— 验证了什么、没验证什么、为什么
+
+## 自己验一遍
+
+```bash
+npm test              # 70 个单测
+npm run test:headless # 完全没有 DOM 的情况下跑 App
+npm run test:android  # Android bundle 走它真实的宿主契约
+npm run test:e2e      # 真实浏览器，CDP 驱动
+```
+
+每个都打印数字，而不只是"通过"。e2e 探针会报建了几行、滚动偏移落在哪、
+树里有多少节点 —— 所以回归会表现为**数字变了**，而不是**颜色变了**。
 
 ## 参与
 

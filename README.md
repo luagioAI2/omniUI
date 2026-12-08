@@ -121,6 +121,21 @@ Five fields, one method. That is what a new platform has to implement — which 
 why "add HarmonyOS" is a weekend rather than a quarter. See
 [writing-a-renderer.md](./docs/writing-a-renderer.md).
 
+Two renderers implement it today, and they share the same bundle:
+
+| | Web | Android |
+| --- | --- | --- |
+| Contract | `AppHost` in the DOM | `AppHost` across QuickJS + JNI |
+| Layout | flexbox | `LinearLayout` / `FrameLayout` |
+| Text | DOM text nodes | `TextView` (font scale, IME, TalkBack) |
+| Icons | inline SVG | `Path` from the same SVG strings |
+| Bundle | `app.js` 121.8 KB | `android.js` 73.2 KB |
+| Verified | 70 unit + 13-step browser e2e | 20 JNI checks + 13 no-DOM checks |
+
+Splitting the app entry is what makes the sharing real: `boot.ts` holds the pages
+and the theme, `app.ts` binds it to the DOM, `android.ts` binds the same modules to
+QuickJS. See [android-renderer.md](./docs/android-renderer.md).
+
 ## Design rules
 
 These are non-negotiable, and they are what keep the output looking native:
@@ -185,8 +200,16 @@ Honest, because a framework's gaps matter as much as its features.
 | | |
 | --- | --- |
 | **Working** | Web renderer (DOM), element model, tokens, page stack, virtualised lists, validation, bundler, codegen CLI, 70 unit tests, 13-step browser e2e |
-| **Not yet** | Android / iOS / HarmonyOS renderers, animation API, code splitting, npm publication |
+| **Structurally complete, visually unproven** | Android renderer: 16 kinds → Kotlin views, QuickJS host, JNI boundary verified end to end — but no device or emulator run yet |
+| **Not yet** | iOS / HarmonyOS renderers, animation API, code splitting, npm publication |
 | **Deliberately out** | CSS, declarative UI, a JS layout engine, per-platform screen code |
+
+The Android side deserves a precise caveat rather than a checkmark. What is proven:
+52 Kotlin classes compile clean, the C bridge links and exports exactly five JNI
+symbols, the bundle runs with no DOM present, and 20 checks drive login → hall →
+create across the real `.so` on a JVM. What is *not* proven: a single pixel has
+never been drawn on a device. `docs/android-renderer.md` spells out both lists and
+one open upstream bug.
 
 The demo mall is real: a login form, a virtualised hall with category filtering, a
 generation flow with a spinner and points deduction. It runs through the same
@@ -198,14 +221,15 @@ code path a native renderer will.
 packages/
   core/       element model, tokens, runtime, page stack, validation, schema
   web/        DOM renderer — the reference implementation
+  android/    QuickJS host + Kotlin view renderer
   codegen/    zero-dependency bundler + `omniui` CLI
 examples/
   mall/       complete demo app, no pixel literals
 tests/
   unit/       App, TokenResolver, VirtualList, validateTree, bundler
   e2e/        drives a real Chrome over DevTools Protocol
-docs/         architecture, element reference, tokens, renderer spec
-scripts/      doc generator, static server
+docs/         architecture, element reference, tokens, renderer specs
+scripts/      doc generator, icon emitter, static server, headless harnesses
 ```
 
 ## Documentation
@@ -214,7 +238,20 @@ scripts/      doc generator, static server
 - [Element reference](./docs/element-reference.md) — all 16 kinds, generated from the schema
 - [Design tokens](./docs/tokens.md) — naming instead of numbers
 - [Writing a renderer](./docs/writing-a-renderer.md) — implement a new platform
-- [How this design was derived](./docs/quicktui-v2-architecture.md) — reverse-engineering report
+- [Android renderer](./docs/android-renderer.md) — what is verified, what is not, and why
+
+## Verifying it yourself
+
+```bash
+npm test              # 70 unit tests
+npm run test:headless # the app with no DOM at all
+npm run test:android  # the Android bundle through its real host contract
+npm run test:e2e      # a real browser, driven over CDP
+```
+
+Each one prints numbers, not just "pass". The e2e probe reports how many rows were
+built, where the scroll offset landed, and how many nodes the tree has — so a
+regression shows up as a changed number rather than a changed colour.
 
 ## Contributing
 

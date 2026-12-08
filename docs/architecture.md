@@ -194,8 +194,13 @@ Honest list, because a framework's gaps matter as much as its features:
 This architecture was not invented in the abstract. It was reverse-engineered
 from a shipping product's Android APK — QuickJS host, one generic JNI surface,
 layout on the native side, zero coordinate literals in 73 pages of generated
-code. The evidence, with replayable commands, is in
-[quicktui-v2-architecture.md](./quicktui-v2-architecture.md).
+code.
+
+The full analysis (class names, bundle structure, JNI surface, replayable
+commands) is kept out of this repository: it names a specific product and
+version, and publishing it would be a different kind of document than a design
+rationale. What it established is reflected in the two conclusions below, each
+of which you can check against the code here.
 
 Two conclusions from that analysis shaped this codebase:
 
