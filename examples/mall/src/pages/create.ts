@@ -1,8 +1,10 @@
 import {
   button,
   card,
+  field,
   icon,
   image,
+  pageHeader,
   spacer,
   spinner,
   stack,
@@ -51,12 +53,15 @@ export class CreatePage implements Page {
                 spacing: 'space-10',
                 shadow: 'shadow-card',
                 children: [
-                  text({ key: 'label-prompt', text: '描述画面', textStyle: 'label', color: 'text-secondary' }),
-                  textField({
-                    key: 'prompt',
-                    value: store.prompt,
-                    placeholder: '例如：赛博城市上空的极光',
-                    changeAction: 'prompt',
+                  field({
+                    key: 'label-prompt',
+                    label: '描述画面',
+                    control: textField({
+                      key: 'prompt',
+                      value: store.prompt,
+                      placeholder: '例如：赛博城市上空的极光',
+                      changeAction: 'prompt',
+                    }),
                   }),
                   text({ key: 'label-style', text: '风格', textStyle: 'label', color: 'text-secondary' }),
                   stack({
@@ -219,23 +224,18 @@ export class CreatePage implements Page {
   }
 
   private topBar(): Element {
-    return stack({
+    // One call, so the back target, title style and spacing stay identical to
+    // every other page's header instead of being retyped here.
+    return pageHeader({
       key: 'topbar',
-      axis: 'horizontal',
-      crossAlignment: 'center',
-      spacing: 'space-8',
-      padding: { top: 'space-10', leading: 'space-12', bottom: 'space-10', trailing: 'space-20' },
-      children: [
-        button({ key: 'back', icon: 'back', role: 'plain', color: 'text-primary', action: 'back' }),
-        text({ key: 'title', text: 'AI 创作', textStyle: 'headline' }),
-        spacer({ key: 'gap' }),
-        text({
-          key: 'points-value',
-          text: `${store.points} 积分`,
-          textStyle: 'label',
-          color: 'accent',
-        }),
-      ],
+      title: 'AI 创作',
+      onBack: 'back',
+      trailing: text({
+        key: 'points-value',
+        text: `${store.points} 积分`,
+        textStyle: 'label',
+        color: 'accent',
+      }),
     });
   }
 }

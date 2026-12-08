@@ -101,7 +101,10 @@
     record('open_create', { page: page(), points: pointsBefore });
 
     $('[data-omni-action="style:ink"]').click();
-    await sleep(80);
+    // Chips animate their fill over 120ms. Sampling inside that window returns an
+    // interpolated colour (observed: rgb(86,100,255) vs the real rgb(76,91,255)),
+    // which is neither the old value nor the new one.
+    await sleep(200);
     // Proves the click actually re-assigned `role`, rather than just counting
     // chips: the selected chip must paint accent, the previous one standard.
     const inkBg = bgOf('[data-omni-action="style:ink"]');
@@ -110,6 +113,9 @@
       ink: inkBg,
       aurora: auroraBg,
       distinct: inkBg !== auroraBg,
+      // Compare against the token, not just against each other: two chips could
+      // be equally wrong and still be `distinct`.
+      inkIsAccent: inkBg === 'rgb(76, 91, 255)',
       emptyState: textOf('[data-omni-id="empty-text"]'),
     });
 
@@ -131,6 +137,8 @@
       emptyState: textOf('[data-omni-id="empty-text"]'),
     });
 
+    // Query by behaviour, not by element kind: the header may render its back
+    // affordance as a button or a bare icon, and both must be tappable.
     $('[data-omni-action="back"]').click();
     await waitFor(() => page() === 'hall', 'back to hall');
     await sleep(120);

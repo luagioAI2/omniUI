@@ -240,12 +240,39 @@ scripts/      doc generator, icon emitter, static server, headless harnesses
 - [Writing a renderer](./docs/writing-a-renderer.md) — implement a new platform
 - [Android renderer](./docs/android-renderer.md) — what is verified, what is not, and why
 
+## Keeping the platforms in sync
+
+The problem this project was built to solve, stated plainly: a small UI change
+should not mean editing the same thing once per platform, and it should not leave
+the platforms subtly different afterwards.
+
+Four layers, and they are all checks rather than conventions:
+
+| Layer | What it does | Command |
+| --- | --- | --- |
+| **Raw numbers are rejected** | `height: 44` fails the build; the message names a token to use instead | `npm run check:frames` |
+| **Semantic components** | `pageHeader`, `listRow`, `field`, `pill`, `chipGroup` — one implementation, every page | — |
+| **Cross-platform snapshots** | Both renderers resolve every node; any divergence prints the node path and both values | `npm run check:consistency` |
+| **Written rules** | [modifying-a-page.md](./docs/modifying-a-page.md) — the order to make a change in | — |
+
+```bash
+npm run check          # all four, in dependency order
+```
+
+The snapshot check is the interesting one. It does **not** compare pixels — flexbox
+and `LinearLayout` may legitimately differ by a subpixel. It compares what each
+platform *understood*: node kinds, resolved token values, layout fields, keys.
+That is the only definition of "equivalent" that survives two layout engines.
+
+It found three real divergences while being built: the Android renderer dropped
+alpha when reporting colours, its icon size was not resolved, and neither end
+agreed on the default foreground. All three were invisible on the Web side.
+
 ## Verifying it yourself
 
 ```bash
-npm test              # 70 unit tests
-npm run test:headless # the app with no DOM at all
-npm run test:android  # the Android bundle through its real host contract
+npm test              # 104 unit tests, including 9 drift regression cases
+npm run check         # frames, cross-platform snapshots, no-DOM, Android contract
 npm run test:e2e      # a real browser, driven over CDP
 ```
 

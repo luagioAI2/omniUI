@@ -194,12 +194,35 @@ scripts/      文档生成器、图标生成器、静态服务器、无头验证
 - [实现渲染器](./docs/writing-a-renderer.md) —— 接一个新平台
 - [Android 渲染器](./docs/android-renderer.md) —— 验证了什么、没验证什么、为什么
 
+## 让几端保持一致
+
+这套东西要解决的问题，直说：**改一处 UI，不该每个平台各改一遍，更不该改完还悄悄不一致。**
+
+四层，全是**能跑起来的检查**，不是口头约定：
+
+| 层 | 作用 | 命令 |
+| --- | --- | --- |
+| **裸数字直接报错** | 写 `height: 44` 构建失败，并告诉你该用哪个 token | `npm run check:frames` |
+| **语义组件** | `pageHeader`、`listRow`、`field`、`pill`、`chipGroup` —— 一份实现，所有页面共用 | — |
+| **跨端快照比对** | 两端各自解析每个节点，任何分歧都打印节点路径和两边的值 | `npm run check:consistency` |
+| **书面守则** | [改页面怎么改](./docs/modifying-a-page.md) —— 修改顺序 | — |
+
+```bash
+npm run check          # 四层按依赖顺序一次跑完
+```
+
+快照比对是其中最有意思的一层。它**不比像素** —— flexbox 和 `LinearLayout`
+差个亚像素是合理的。它比的是两端**各自理解成了什么**：节点类型、解析后的令牌值、
+布局字段、key。这是唯一能在两个布局引擎之间站得住脚的"等价"定义。
+
+它在开发过程中抓到三处真分歧：Android 侧报颜色时丢了 alpha、icon 尺寸没解析、
+两端对默认前景色不一致。这三处在 Web 侧完全看不出来。
+
 ## 自己验一遍
 
 ```bash
-npm test              # 70 个单测
-npm run test:headless # 完全没有 DOM 的情况下跑 App
-npm run test:android  # Android bundle 走它真实的宿主契约
+npm test              # 104 个单测，含 9 个"防跑偏"回归用例
+npm run check         # 页面校验、跨端快照、无 DOM 运行、Android 契约
 npm run test:e2e      # 真实浏览器，CDP 驱动
 ```
 

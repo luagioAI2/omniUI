@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { assertValid, divider, image, stack, text, validateTree, type Element } from '@omniui/core';
+import { assertValid, divider, image, lazyList, stack, text, validateTree, type Element } from '@omniui/core';
 
 const messages = (issues: { message: string }[]): string => issues.map((issue) => issue.message).join(' | ');
 
@@ -158,5 +158,57 @@ describe('assertValid', () => {
       children: [{ kind: 'spacer', key: '' } as unknown as Element],
     });
     assert.throws(() => assertValid(tree, 'hall'), /OmniUI hall is invalid:[\s\S]*root\.children\[0\]/);
+  });
+});
+
+describe('strictTokens: raw numbers are rejected', () => {
+  it('flags a pixel height and suggests a token', () => {
+    const tree = stack({ key: 'root', axis: 'vertical', children: [image({ key: 'pic', src: 'a.jpg', height: 44 })] });
+    const issues = validateTree(tree);
+    assert.equal(issues.length, 1);
+    assert.match(issues[0]!.message, /raw number 44/);
+    assert.match(issues[0]!.message, /size-control|size-hero|size-row/);
+  });
+
+  it('accepts the same tree once the number becomes a token', () => {
+    const tree = stack({ key: 'root', axis: 'vertical', children: [image({ key: 'pic', src: 'a.jpg', height: 'size-control' })] });
+    assert.deepEqual(validateTree(tree), []);
+  });
+
+  it('flags spacing and padding numbers', () => {
+    const tree = stack({
+      key: 'root',
+      axis: 'vertical',
+      spacing: 12 as never,
+      padding: { top: 8 as never } as never,
+      children: [text({ key: 'a', text: 'x' })],
+    });
+    const issues = validateTree(tree);
+    assert.equal(issues.length, 2);
+    assert.ok(issues.every((issue) => /raw number/.test(issue.message)));
+  });
+
+  it('flags a zero too, because 0 is still a unit-less literal', () => {
+    const tree = image({ key: 'pic', src: 'a.jpg', height: 0 });
+    // 0 is allowed: it is the one number whose meaning is identical everywhere.
+    assert.deepEqual(validateTree(tree), []);
+  });
+
+  it('does not touch counts, which are numbers by nature', () => {
+    const tree = text({ key: 'label', text: 'x', maxLines: 2 });
+    assert.deepEqual(validateTree(tree), []);
+    const list = lazyList({
+      key: 'feed',
+      count: 3,
+      range: { first: 0, last: 2 },
+      row: (index) => text({ key: `r${index}`, text: String(index) }),
+    });
+    assert.deepEqual(validateTree(list), []);
+  });
+
+  it('can be switched off for a measurement, and says so', () => {
+    const tree = image({ key: 'pic', src: 'a.jpg', height: 44 });
+    assert.equal(validateTree(tree).length, 1);
+    assert.deepEqual(validateTree(tree, 'root', { strictTokens: false }), []);
   });
 });

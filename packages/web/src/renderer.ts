@@ -341,11 +341,24 @@ export class WebRenderer implements AppHost {
     let el: HTMLElement;
     switch (node.kind) {
       case 'icon':
-        el = document.createElementNS('http://www.w3.org/2000/svg', 'svg') as unknown as HTMLElement;
-        (el as unknown as SVGElement).setAttribute('viewBox', '0 0 24 24');
-        (el as unknown as SVGElement).setAttribute('fill', 'none');
-        (el as unknown as SVGElement).setAttribute('stroke-linecap', 'round');
-        (el as unknown as SVGElement).setAttribute('stroke-linejoin', 'round');
+        if (node.action) {
+          /*
+           * A tappable icon is a button, not an SVG with a listener.
+           *
+           * Three things depend on the element actually being a button: the
+           * platform fires `.click()` on it (SVG has no such method), keyboards
+           * reach it with Tab and activate it with Enter, and screen readers
+           * announce it as a control rather than an image. Wrapping costs one
+           * element and fixes all three.
+           */
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'omni-icon-button';
+          button.appendChild(this.createIconSvg(node));
+          el = button;
+          break;
+        }
+        el = this.createIconSvg(node) as unknown as HTMLElement;
         break;
       case 'image':
         el = document.createElement('img');
@@ -649,6 +662,26 @@ export class WebRenderer implements AppHost {
       css['cursor'] = 'pointer';
       css['touch-action'] = 'manipulation';
       css['-webkit-tap-highlight-color'] = 'transparent';
+      /*
+       * Anything tappable gets a minimum hit area, not just buttons.
+       *
+       * A 24px chevron with `action` is a 24px target, and a thumb cannot reliably
+       * land on that. `hitSize` is the page's chance to say otherwise; the default
+       * is the platform control size, which is the same token Android uses.
+       */
+      const hit = this.resolver.length(node.hitSize ?? 'size-control') ?? 44;
+      const target = px(hit);
+      if (node.kind !== 'button') {
+        css['min-width'] = target;
+        css['min-height'] = target;
+        if (node.kind === 'icon') {
+          // An icon is drawn at its own size; centre it inside the hit box so the
+          // glyph does not stretch to fill it.
+          css['display'] = 'inline-flex';
+          css['align-items'] = 'center';
+          css['justify-content'] = 'center';
+        }
+      }
       if (node.pressedBackground) {
         const pressed = this.resolver.color(node.pressedBackground, scheme);
         if (pressed) css['--omni-pressed-bg'] = pressed;
@@ -711,8 +744,22 @@ export class WebRenderer implements AppHost {
     }
   }
 
+  /** The SVG itself, without any interaction wrapper. */
+  private createIconSvg(node: Element): SVGElement {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    // Marks the drawing surface so styling does not have to guess at the wrapper.
+    svg.setAttribute('data-omni-icon', node.key);
+    return svg;
+  }
+
   private patchIcon(el: HTMLElement, node: IconElement): void {
-    const svg = el as unknown as SVGElement;
+    // The element may be the SVG itself or a button wrapping one.
+    const svg = (el.tagName.toLowerCase() === 'svg' ? el : el.querySelector('svg')) as SVGElement | null;
+    if (!svg) return;
     const paths = ICONS[node.icon] ?? ICONS['info'] ?? [];
     const signature = `${node.icon}:${paths.length}`;
     if (svg.dataset['signature'] === signature) return;
@@ -870,6 +917,11 @@ export class WebRenderer implements AppHost {
 [data-omni-id][data-kind="text"]{user-select:text;-webkit-user-select:text;}
 [data-omni-id][data-kind="textField"]{user-select:text;-webkit-user-select:text;}
 input::placeholder{color:var(--omni-placeholder,#9A9AA1);}
+/* A tappable icon is a real <button>: strip the browser's chrome but keep its
+   focus behaviour, which is what makes keyboard access work. */
+.omni-icon-button{appearance:none;-webkit-appearance:none;background:none;border:0;padding:0;margin:0;
+  font:inherit;color:inherit;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;}
+.omni-icon-button:focus-visible{outline:2px solid currentColor;outline-offset:2px;border-radius:8px;}
 [data-omni-action]:active{filter:brightness(0.96);background:var(--omni-pressed-bg,revert);}
 @media (prefers-reduced-motion: no-preference){
   [data-omni-action]{transition:transform 120ms ease,filter 120ms ease,background 120ms ease;}

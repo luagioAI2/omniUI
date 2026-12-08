@@ -17,6 +17,18 @@ export interface ValidateOptions {
   maxNodes?: number;
   /** Report a single issue when nesting is deeper than this. */
   maxDepth?: number;
+  /**
+   * Reject raw numbers where a design token belongs.
+   *
+   * This is the rule that keeps two platforms equivalent. `height: 44` means 44
+   * CSS pixels on the Web and 44 platform points on iOS, and 44dp on Android —
+   * three different physical sizes from one number. A token means the same thing
+   * everywhere because each renderer resolves it in its own unit system.
+   *
+   * On by default in development; can be turned off for a one-off measurement
+   * but never for a committed page.
+   */
+  strictTokens?: boolean;
 }
 
 export const DEFAULT_LIMITS = { maxNodes: 4000, maxDepth: 60 } as const;
@@ -25,19 +37,78 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
 /**
+ * Props measured in layout units. A raw number here is a multi-platform bug, so
+ * these are the props the strict rule inspects.
+ *
+ * Deliberately excludes everything else: `maxLines`, `rowCount` and `reveal` are
+ * counts, not lengths, and rejecting those would train people to disable the
+ * check.
+ */
+const LENGTH_PROPS = new Set(['width', 'height', 'minHeight']);
+
+/** Token-typed props whose value must never be a number at all. */
+const TOKEN_PROPS = new Set([
+  'spacing',
+  'radius',
+  'hitSize',
+  'size',
+  'thickness',
+  'estimatedRowHeight',
+  'opacity',
+  'background',
+  'pressedBackground',
+  'color',
+  'placeholderColor',
+  'trackColor',
+  'knobColor',
+  'textStyle',
+  'shadow',
+  'stroke',
+]);
+
+const INSET_PROPS = new Set(['top', 'leading', 'bottom', 'trailing']);
+
+/** The token families worth suggesting when someone writes a raw number. */
+const SUGGESTIONS: Record<string, string> = {
+  width: 'size-control / size-icon-sm / size-hero',
+  height: 'size-control / size-hero / size-row',
+  minHeight: 'size-control',
+  spacing: 'space-4 … space-24',
+  radius: 'radius-card / radius-pill / radius-tile',
+  hitSize: 'size-control',
+  size: 'size-icon-sm / size-spinner-page',
+  thickness: 'stroke-hairline',
+  estimatedRowHeight: 'size-row / size-row-product',
+};
+
+/**
  * Structural validation of an element tree.
  *
- * Run it in development, on the first frame of every page: it catches the two
- * mistakes that are otherwise invisible — a typo'd `kind` (renders nothing)
- * and duplicate sibling `key`s (breaks diffing, so scroll and focus jump).
+ * Run it in development, on the first frame of every page: it catches the
+ * mistakes that are otherwise invisible — a typo'd `kind` (renders nothing),
+ * duplicate sibling `key`s (breaks diffing, so scroll and focus jump), and raw
+ * pixel values (which quietly diverge between platforms).
  */
 export function validateTree(root: Element, path = 'root', options: ValidateOptions = {}): Issue[] {
   const issues: Issue[] = [];
   const maxNodes = options.maxNodes ?? DEFAULT_LIMITS.maxNodes;
   const maxDepth = options.maxDepth ?? DEFAULT_LIMITS.maxDepth;
+  const strict = options.strictTokens ?? true;
   let nodeCount = 0;
   let deepest = 0;
   let overBudget = false;
+
+  const complainRawNumber = (nodePath: string, kind: string, prop: string, value: unknown): void => {
+    const suggestion = SUGGESTIONS[prop];
+    issues.push({
+      path: nodePath,
+      message:
+        `"${kind}.${prop}" uses the raw number ${String(value)}. ` +
+        `Use a design token${suggestion ? ` (try ${suggestion})` : ''} — a bare number ` +
+        `means a different physical size on each platform, which is exactly the drift this ` +
+        `framework exists to prevent.`,
+    });
+  };
 
   const visit = (node: unknown, nodePath: string, depth: number): void => {
     if (overBudget) return;
@@ -83,6 +154,30 @@ export function validateTree(root: Element, path = 'root', options: ValidateOpti
           path: nodePath,
           message: `"${kind}.${prop}" = "${value}" is not one of ${values.join(' | ')}`,
         });
+      }
+    }
+
+    if (strict) {
+      for (const prop of LENGTH_PROPS) {
+        const value = node[prop];
+        if (typeof value === 'number' && value !== 0) {
+          complainRawNumber(nodePath, kind, prop, value);
+        }
+      }
+      for (const prop of TOKEN_PROPS) {
+        const value = node[prop];
+        if (typeof value === 'number') {
+          complainRawNumber(nodePath, kind, prop, value);
+        }
+      }
+      const padding = node['padding'];
+      if (isObject(padding)) {
+        for (const edge of INSET_PROPS) {
+          const value = padding[edge];
+          if (typeof value === 'number') {
+            complainRawNumber(`${nodePath}.padding`, kind, edge, value);
+          }
+        }
       }
     }
 
@@ -146,8 +241,8 @@ export function formatIssues(issues: Issue[]): string {
 }
 
 /** Throws on the first frame with issues. Use in development only. */
-export function assertValid(root: Element, label = 'frame'): void {
-  const issues = validateTree(root);
+export function assertValid(root: Element, label = 'frame', options: ValidateOptions = {}): void {
+  const issues = validateTree(root, 'root', options);
   if (issues.length > 0) {
     throw new Error(`OmniUI ${label} is invalid:\n${formatIssues(issues)}`);
   }

@@ -5,3 +5,5 @@ export * from './tokens.js';
 export * from './schema.js';
 export * from './validate.js';
 export * from './build.js';
+export * from './components.js';
+export * from './snapshot.js';

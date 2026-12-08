@@ -19,53 +19,88 @@ sealed class Node {
   abstract val key: String
   abstract val common: Base
 
+  /** The wire name of this kind, identical to the schema's `kind` values. */
+  abstract val kindName: String
+
   /** Order-preserving children, when the node has any. */
   open val children: List<Node> get() = emptyList()
 
   class Stack(override val key: String, override val common: Base, val axis: String, val spacing: String?,
-    val mainAlignment: String?, val crossAlignment: String?, override val children: List<Node>) : Node()
+    val mainAlignment: String?, val crossAlignment: String?, override val children: List<Node>) : Node() {
+    override val kindName: String get() = "stack"
+  }
 
   class Text(override val key: String, override val common: Base, val text: String, val textStyle: String?,
-    val color: String?, val maxLines: Int?, val textAlignment: String?) : Node()
+    val color: String?, val maxLines: Int?, val textAlignment: String?) : Node() {
+    override val kindName: String get() = "text"
+  }
 
   class Icon(override val key: String, override val common: Base, val icon: String, val size: String?,
-    val color: String?, val stroke: String?) : Node()
+    val color: String?, val stroke: String?) : Node() {
+    override val kindName: String get() = "icon"
+  }
 
   class Button(override val key: String, override val common: Base, val label: String?, val role: String?,
-    val icon: String?, val textStyle: String?, val color: String?, override val children: List<Node>) : Node()
+    val icon: String?, val textStyle: String?, val color: String?, override val children: List<Node>) : Node() {
+    override val kindName: String get() = "button"
+  }
 
-  class Spacer(override val key: String, override val common: Base, val size: String?) : Node()
+  class Spacer(override val key: String, override val common: Base, val size: String?) : Node() {
+    override val kindName: String get() = "spacer"
+  }
 
-  class Spinner(override val key: String, override val common: Base, val size: String?, val color: String?) : Node()
+  class Spinner(override val key: String, override val common: Base, val size: String?, val color: String?) : Node() {
+    override val kindName: String get() = "spinner"
+  }
 
   class Scroll(override val key: String, override val common: Base, val axis: String, val spacing: String?,
-    val crossAlignment: String?, val edgeFade: Boolean, override val children: List<Node>) : Node()
+    val crossAlignment: String?, val edgeFade: Boolean, override val children: List<Node>) : Node() {
+    override val kindName: String get() = "scroll"
+  }
 
   class LazyList(override val key: String, override val common: Base, val rowCount: Int, val rows: List<Row>,
-    val estimatedRowHeight: String?, val spacing: String?, val reveal: Int?) : Node()
+    val estimatedRowHeight: String?, val spacing: String?, val reveal: Int?) : Node() {
+    override val kindName: String get() = "lazyList"
+  }
 
   class Card(override val key: String, override val common: Base, val axis: String?, val spacing: String?,
-    val mainAlignment: String?, val crossAlignment: String?, override val children: List<Node>) : Node()
+    val mainAlignment: String?, val crossAlignment: String?, override val children: List<Node>) : Node() {
+    override val kindName: String get() = "card"
+  }
 
   class Overlay(override val key: String, override val common: Base, val overlayAlignment: String?,
-    override val children: List<Node>) : Node()
+    override val children: List<Node>) : Node() {
+    override val kindName: String get() = "overlay"
+  }
 
   class Divider(override val key: String, override val common: Base, val axis: String?, val color: String?,
-    val thickness: String?) : Node()
+    val thickness: String?) : Node() {
+    override val kindName: String get() = "divider"
+  }
 
-  class Image(override val key: String, override val common: Base, val src: String, val fit: String?) : Node()
+  class Image(override val key: String, override val common: Base, val src: String, val fit: String?) : Node() {
+    override val kindName: String get() = "image"
+  }
 
   class TextField(override val key: String, override val common: Base, val value: String, val placeholder: String?,
     val secure: Boolean, val keyboard: String?, val textStyle: String?, val color: String?,
-    val placeholderColor: String?, val changeAction: String?, val submitAction: String?) : Node()
+    val placeholderColor: String?, val changeAction: String?, val submitAction: String?) : Node() {
+    override val kindName: String get() = "textField"
+  }
 
   class Toggle(override val key: String, override val common: Base, val on: Boolean, val changeAction: String?,
-    val trackColor: String?, val knobColor: String?) : Node()
+    val trackColor: String?, val knobColor: String?) : Node() {
+    override val kindName: String get() = "toggle"
+  }
 
   class RichText(override val key: String, override val common: Base, val spans: List<Span>, val maxLines: Int?,
-    val textAlignment: String?) : Node()
+    val textAlignment: String?) : Node() {
+    override val kindName: String get() = "richText"
+  }
 
-  class Native(override val key: String, override val common: Base, val view: String, val props: JSONObject?) : Node()
+  class Native(override val key: String, override val common: Base, val view: String, val props: JSONObject?) : Node() {
+    override val kindName: String get() = "native"
+  }
 }
 
 /** Properties shared by every node. */

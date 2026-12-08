@@ -21,7 +21,11 @@
     "test:android": "node scripts/android-host-check.mjs",
     "test:e2e": "node tests/e2e/run.mjs",
     "serve": "node scripts/serve.mjs",
-    "clean": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\""
+    "clean": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\"",
+    "build:android-snapshot": "node scripts/build-android-snapshot.mjs",
+    "check:consistency": "node scripts/check-consistency.mjs",
+    "check": "npm run build:check && npm run build:example && npm run check:frames && npm run check:consistency && npm run test:headless && npm run test:android",
+    "check:frames": "node scripts/check-frames.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
