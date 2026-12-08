@@ -12,6 +12,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.widget.doAfterTextChanged
 
 /**
  * Builds an Android view tree from a semantic element tree.
@@ -47,45 +48,169 @@ class ViewRenderer(
 
   private fun dp(value: Float): Int = layout.dp(value)
 
-  fun render(root: Node, onAction: (String) -> Unit): ViewGroup {
-    val container = FrameLayout(context)
-    container.addView(build(root, onAction))
-    container.tag = root.key
-    return container
+  /**
+   * Where each node's view lives, keyed by its path in the tree.
+   *
+   * `parentKey/index/key` rather than just `key`, because two siblings may share a
+   * key legally (different parents) and a list row and the page can both be called
+   * "title".
+   */
+  private var previous: Map<String, View> = emptyMap()
+
+  /** Frames with the same keys in the same places can be patched in place. */
+  private var previousKeys: List<String> = emptyList()
+
+  /**
+   * Renders a frame into [container], reusing views from the last one.
+   *
+   * Reuse is not an optimisation here. Re-creating the tree on every commit made
+   * the app unusable: each keystroke produced a new frame, the `EditText` was
+   * replaced mid-edit, and focus, caret, scroll offset and pressed state all went
+   * with it. Patching in place is what makes the UI behave.
+   *
+   * Returns true when the structure changed enough that the caller should refresh
+   * layout-dependent state (safe area, list ranges).
+   */
+  fun renderInto(container: ViewGroup, root: Node, onAction: (String) -> Unit): Boolean {
+    val keys = mutableListOf<String>()
+    collectKeys(root, "", keys)
+    val structural = keys != previousKeys
+
+    val pooled = HashMap<String, View>()
+    val view = build(root, onAction, "", pooled)
+    container.removeAllViews()
+    container.addView(view)
+
+    previous = pooled
+    previousKeys = keys
+    return structural
   }
 
-  /** Build one node and its subtree. */
-  fun build(node: Node, onAction: (String) -> Unit): View {
-    val view = when (node) {
-      is Node.Stack -> buildStack(node, onAction)
-      is Node.Text -> buildText(node)
-      is Node.Icon -> buildIcon(node)
-      is Node.Button -> buildButton(node, onAction)
-      is Node.Spacer -> buildSpacer(node)
-      is Node.Spinner -> buildSpinner(node)
-      is Node.Scroll -> buildScroll(node, onAction)
-      is Node.LazyList -> buildLazyList(node, onAction)
-      is Node.Card -> buildCard(node, onAction)
-      is Node.Overlay -> buildOverlay(node, onAction)
-      is Node.Divider -> buildDivider(node)
-      is Node.Image -> buildImage(node)
-      is Node.TextField -> buildTextField(node, onAction)
-      is Node.Toggle -> buildToggle(node, onAction)
-      is Node.RichText -> buildRichText(node)
-      is Node.Native -> buildNative(node)
+  private fun collectKeys(node: Node, path: String, out: MutableList<String>) {
+    out.add("$path/${node.key}")
+    node.children.forEachIndexed { index, child -> collectKeys(child, "$path/$index", out) }
+    if (node is Node.LazyList) {
+      node.rows.forEachIndexed { index, row -> collectKeys(row.element, "$path/row$index", out) }
     }
+  }
+
+  /** Build one node and its subtree, reusing a view from the previous frame. */
+  fun build(node: Node, onAction: (String) -> Unit, path: String = "", pooled: MutableMap<String, View> = HashMap()): View {
+    val slot = "$path/${node.key}"
+    val candidate = previous[slot]?.takeIf { it.getTag(TAG_NODE_KIND) == node.kindName }
+
+    val view = when (node) {
+      is Node.Stack -> patchOr(node, candidate) { buildStack(node, onAction, path, pooled) }
+      is Node.Text -> patchText(node, candidate) ?: buildText(node)
+      is Node.Icon -> patchIconView(node, candidate) ?: buildIcon(node)
+      is Node.Button -> patchOr(node, candidate) { buildButton(node, onAction, path, pooled) }
+      is Node.Spacer -> candidate ?: buildSpacer(node)
+      is Node.Spinner -> candidate ?: buildSpinner(node)
+      is Node.Scroll -> patchOr(node, candidate) { buildScroll(node, onAction, path, pooled) }
+      is Node.LazyList -> patchOr(node, candidate) { buildLazyList(node, onAction, path, pooled) }
+      is Node.Card -> patchOr(node, candidate) { buildCard(node, onAction, path, pooled) }
+      is Node.Overlay -> patchOr(node, candidate) { buildOverlay(node, onAction, path, pooled) }
+      is Node.Divider -> patchDivider(node, candidate) ?: buildDivider(node)
+      is Node.Image -> patchImage(node, candidate) ?: buildImage(node)
+      is Node.TextField -> patchTextField(node, candidate, onAction) ?: buildTextField(node, onAction)
+      is Node.Toggle -> patchToggle(node, candidate, onAction) ?: buildToggle(node, onAction)
+      is Node.RichText -> patchRichText(node, candidate) ?: buildRichText(node)
+      is Node.Native -> candidate ?: buildNative(node)
+    }
+
+    view.setTag(TAG_NODE_KEY, node.key)
+    view.setTag(TAG_NODE_KIND, node.kindName)
     applyCommon(view, node, onAction)
+    pooled[slot] = view
     return view
   }
 
+  // ------------------------------------------------------------- leaf patching
+  //
+  // Each returns null when the candidate cannot be reused, in which case the
+  // caller builds a new view. Patching keeps text, caret and scroll intact.
+
+  private fun patchText(node: Node.Text, candidate: View?): TextView? {
+    val view = candidate as? TextView ?: return null
+    if (view.text?.toString() != node.text) view.text = node.text
+    return view
+  }
+
+  private fun patchIconView(node: Node.Icon, candidate: View?): IconView? {
+    val view = candidate as? IconView ?: return null
+    val sizePx = node.size?.let { dp(tokens.length(it)) } ?: dp(24f)
+    view.setDefaultSizePx(sizePx)
+    if (!view.setIcon(node.icon)) warn("unknown icon \"${node.icon}\" (node \"${node.key}\")")
+    return view
+  }
+
+  private fun patchDivider(node: Node.Divider, candidate: View?): View? {
+    val view = candidate ?: return null
+    val argb = tokens.colorOr(node.color, dark, "separator")?.argb ?: Color.LTGRAY
+    view.setBackgroundColor(argb)
+    return view
+  }
+
+  private fun patchImage(node: Node.Image, candidate: View?): ImageView? {
+    val view = candidate as? ImageView ?: return null
+    if (view.getTag(TAG_IMAGE_SRC) != node.src) {
+      view.setTag(TAG_IMAGE_SRC, node.src)
+      ImageLoader.load(view, node.src)
+    }
+    return view
+  }
+
+  /**
+   * Patches a text field without touching the part the user is editing.
+   *
+   * `setText` on a focused field resets the caret, so the text is only written when
+   * it actually differs from what the field holds.
+   */
+  private fun patchTextField(node: Node.TextField, candidate: View?, onAction: (String) -> Unit): android.widget.EditText? {
+    val view = candidate as? android.widget.EditText ?: return null
+    if (view.text?.toString() != node.value) {
+      view.setText(node.value)
+      node.value.let { view.setSelection(view.text?.length ?: 0) }
+    }
+    view.hint = node.placeholder
+    return view
+  }
+
+  private fun patchToggle(node: Node.Toggle, candidate: View?, onAction: (String) -> Unit): android.widget.Switch? {
+    val view = candidate as? android.widget.Switch ?: return null
+    if (view.isChecked != node.on) view.isChecked = node.on
+    return view
+  }
+
+  private fun patchRichText(node: Node.RichText, candidate: View?): TextView? {
+    val view = candidate as? TextView ?: return null
+    if (view.getTag(TAG_RICH_SIGNATURE) != richSignature(node)) {
+      view.text = buildRichText(node).text
+      view.setTag(TAG_RICH_SIGNATURE, richSignature(node))
+    }
+    return view
+  }
+
+  private fun richSignature(node: Node.RichText): String =
+    node.spans.joinToString("|") { "${it.text}:${it.textStyle}:${it.color}" }
+
+  /**
+   * Reuses [candidate] or builds a fresh view.
+   *
+   * Containers reuse their shell and re-run their children through [build], which
+   * is where the recursion reuses grandchildren.
+   */
+  private inline fun patchOr(node: Node, candidate: View?, build: () -> View): View =
+    candidate ?: build()
+
   // ---------------------------------------------------------------- containers
 
-  private fun buildStack(node: Node.Stack, onAction: (String) -> Unit): LinearLayout {
+  private fun buildStack(node: Node.Stack, onAction: (String) -> Unit, path: String, pool: MutableMap<String, View>): LinearLayout {
     val container = LinearLayout(context)
     container.orientation = if (node.axis == "horizontal") LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
     container.gravity = layout.stackGravity(node)
-    for (child in node.children) {
-      container.addView(build(child, onAction), layout.stackParams(node, tokens, isRtl()))
+    node.children.forEachIndexed { index, child ->
+      container.addView(build(child, onAction, "$path/$index", pool), layout.stackParams(node, tokens, isRtl()))
     }
     if (node.mainAlignment == "between") {
       container.post { layout.applyBetween(container, node.axis == "horizontal", isRtl()) }
@@ -93,14 +218,14 @@ class ViewRenderer(
     return container
   }
 
-  private fun buildCard(node: Node.Card, onAction: (String) -> Unit): LinearLayout {
+  private fun buildCard(node: Node.Card, onAction: (String) -> Unit, path: String, pool: MutableMap<String, View>): LinearLayout {
     val container = LinearLayout(context)
     container.orientation = if (node.axis == "horizontal") LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
     val stackAxis = node.axis ?: "vertical"
     container.gravity = layout.stackGravity(
       Node.Stack(node.key, node.common, stackAxis, node.spacing, node.mainAlignment, node.crossAlignment, emptyList()),
     )
-    for (child in node.children) {
+    node.children.forEachIndexed { index, child ->
       val params = LinearLayout.LayoutParams(
         if (stackAxis == "horizontal") LinearLayout.LayoutParams.WRAP_CONTENT else LinearLayout.LayoutParams.MATCH_PARENT,
         if (stackAxis == "horizontal") LinearLayout.LayoutParams.MATCH_PARENT else LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -110,13 +235,13 @@ class ViewRenderer(
         val gap = dp(tokens.length(it))
         if (stackAxis == "horizontal") params.rightMargin = gap else params.bottomMargin = gap
       }
-      container.addView(build(child, onAction), params)
+      container.addView(build(child, onAction, "$path/$index", pool), params)
     }
     return container
   }
 
   /** Children share the same box; the last one wins the draw order, as on Web. */
-  private fun buildOverlay(node: Node.Overlay, onAction: (String) -> Unit): FrameLayout {
+  private fun buildOverlay(node: Node.Overlay, onAction: (String) -> Unit, path: String, pool: MutableMap<String, View>): FrameLayout {
     val frame = FrameLayout(context)
     val gravity = when (node.overlayAlignment) {
       "start" -> Gravity.START or Gravity.TOP
@@ -124,15 +249,15 @@ class ViewRenderer(
       "end" -> Gravity.END or Gravity.BOTTOM
       else -> Gravity.FILL
     }
-    for (child in node.children) {
-      frame.addView(build(child, onAction), FrameLayout.LayoutParams(
+    node.children.forEachIndexed { index, child ->
+      frame.addView(build(child, onAction, "$path/$index", pool), FrameLayout.LayoutParams(
         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, gravity,
       ))
     }
     return frame
   }
 
-  private fun buildScroll(node: Node.Scroll, onAction: (String) -> Unit): View {
+  private fun buildScroll(node: Node.Scroll, onAction: (String) -> Unit, path: String, pool: MutableMap<String, View>): View {
     val scroll = android.widget.ScrollView(context)
     scroll.isFillViewport = true
     scroll.isVerticalScrollBarEnabled = false
@@ -141,7 +266,9 @@ class ViewRenderer(
     inner.gravity = layout.stackGravity(
       Node.Stack(node.key, node.common, node.axis, node.spacing, null, node.crossAlignment, emptyList()),
     )
-    for (child in node.children) inner.addView(build(child, onAction))
+    node.children.forEachIndexed { index, child ->
+      inner.addView(build(child, onAction, "$path/$index", pool))
+    }
     scroll.addView(inner, ViewGroup.LayoutParams(
       ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
     ))
@@ -156,12 +283,12 @@ class ViewRenderer(
    * (which knows the viewport height and can post a `range` event), so this
    * renderer stays a pure function of the frame.
    */
-  private fun buildLazyList(node: Node.LazyList, onAction: (String) -> Unit): View {
+  private fun buildLazyList(node: Node.LazyList, onAction: (String) -> Unit, path: String, pool: MutableMap<String, View>): View {
     val stack = LinearLayout(context)
     stack.orientation = LinearLayout.VERTICAL
     stack.isVerticalScrollBarEnabled = false
-    for (row in node.rows) {
-      val view = build(row.element, onAction)
+    node.rows.forEachIndexed { index, row ->
+      val view = build(row.element, onAction, "$path/row$index", pool)
       val params = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT,
       )
@@ -265,7 +392,7 @@ class ViewRenderer(
 
   // ------------------------------------------------------------------ controls
 
-  private fun buildButton(node: Node.Button, onAction: (String) -> Unit): LinearLayout {
+  private fun buildButton(node: Node.Button, onAction: (String) -> Unit, path: String, pool: MutableMap<String, View>): LinearLayout {
     val role = node.role ?: "standard"
     val container = LinearLayout(context)
     container.orientation = LinearLayout.HORIZONTAL
@@ -300,7 +427,9 @@ class ViewRenderer(
         container.addView(view)
       }
     } else {
-      for (child in children) container.addView(build(child, onAction))
+      children.forEachIndexed { index, child ->
+        container.addView(build(child, onAction, "$path/child$index", pool))
+      }
     }
 
     node.common.action?.let { action ->
@@ -312,7 +441,10 @@ class ViewRenderer(
     return container
   }
 
-  private fun buildTextField(node: Node.TextField, onAction: (String) -> Unit): android.widget.EditText {
+  private fun buildTextField(
+    node: Node.TextField,
+    onAction: (String) -> Unit,
+  ): android.widget.EditText {
     val view = android.widget.EditText(context)
     applyFont(view, tokens.font(node.textStyle))
     view.setText(node.value)
@@ -332,16 +464,21 @@ class ViewRenderer(
     if (node.secure) {
       view.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
     }
+    // Transparent so the page's own field styling shows through.
     view.setBackgroundColor(Color.TRANSPARENT)
+    view.isFocusableInTouchMode = true
 
+    /*
+     * Report the text that was typed, not an empty string.
+     *
+     * An earlier version routed edits through a "change:<id>" action that carried
+     * no value, so every keystroke told the page the field was now empty. The
+     * watcher only fires for user edits, never for our own setText above.
+     */
     node.changeAction?.let { action ->
-      view.addTextChangedListener(object : android.text.TextWatcher {
-        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-        override fun afterTextChanged(s: android.text.Editable?) {
-          onAction("change:$action")
-        }
-      })
+      view.doAfterTextChanged { text ->
+        onAction("change:$action:${text?.toString() ?: ""}")
+      }
     }
     return view
   }
@@ -435,33 +572,40 @@ class ViewRenderer(
     applyPressedFeedback(view, node, null)
   }
 
+  /**
+   * Repaints the background while a node is pressed.
+   *
+   * Two rules learned from the first device run:
+   *
+   *  - The listener must return **false**. An earlier version returned true on
+   *    ACTION_DOWN, which consumed the gesture: EditTexts never got focus, so the
+   *    login form could not be typed into, and buttons fired twice because the
+   *    handler also called performClick() on top of the real click.
+   *  - Native controls are skipped entirely. EditText and Switch draw their own
+   *    pressed state, and swapping their background out from under them removes
+   *    the underline and the thumb.
+   */
   private fun applyPressedFeedback(view: View, node: Node, baseFill: Int?) {
     val pressed = node.common.pressedBackground ?: return
-    tokens.color(pressed, dark)?.let { colour ->
-      view.setOnTouchListener { _, event ->
-        when (event.actionMasked) {
-          android.view.MotionEvent.ACTION_DOWN -> {
-            val drawable = GradientDrawable().apply {
-              shape = GradientDrawable.RECTANGLE
-              setColor(colour.argb)
-              node.common.radius?.let { cornerRadius = dp(tokens.length(it)).toFloat() }
-            }
-            view.background = drawable
-            true
-          }
-          android.view.MotionEvent.ACTION_UP,
-          android.view.MotionEvent.ACTION_CANCEL -> {
-            view.performClick()
-            view.background = GradientDrawable().apply {
-              shape = GradientDrawable.RECTANGLE
-              baseFill?.let { setColor(it) }
-              node.common.radius?.let { cornerRadius = dp(tokens.length(it)).toFloat() }
-            }
-            true
-          }
-          else -> false
-        }
+    if (view is android.widget.EditText || view is android.widget.Switch) return
+    val colour = tokens.color(pressed, dark)?.argb ?: return
+
+    fun paint(fill: Int?) {
+      view.background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        fill?.let { setColor(it) }
+        node.common.radius?.let { cornerRadius = dp(tokens.length(it)).toFloat() }
       }
+    }
+
+    view.setOnTouchListener { v, event ->
+      when (event.actionMasked) {
+        android.view.MotionEvent.ACTION_DOWN -> paint(colour)
+        android.view.MotionEvent.ACTION_UP,
+        android.view.MotionEvent.ACTION_CANCEL -> paint(baseFill)
+      }
+      // Never consume: the view's own click listener still has to run.
+      false
     }
   }
 
@@ -496,6 +640,17 @@ class ViewRenderer(
 
   private fun isRtl(): Boolean = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
 }
+
+/** Tags identifying which node a view represents, used for reuse across frames. */
+const val TAG_NODE_KEY = 0x0F1E0001
+const val TAG_NODE_KIND = 0x0F1E0002
+
+/** Tag slots used for cheap change detection while patching. */
+const val TAG_IMAGE_SRC = 0x0F1E0003
+const val TAG_RICH_SIGNATURE = 0x0F1E0004
+
+/** Tag slot holding a text field's node key, matched by OmniActivity. */
+const val TAG_FIELD_KEY = 0x0F1E0001
 
 /** Host hook for loading an image source; the default does nothing. */
 object ImageLoader {

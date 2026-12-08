@@ -1,0 +1,31 @@
+// Top-level build file. One module, one app: the whole point of the framework is
+// that adding a screen never adds a Gradle module.
+
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // Matches the AGP version the other projects on this machine build with.
+        classpath 'com.android.tools.build:gradle:8.13.0'
+        /*
+         * The renderer and this app are both Kotlin. Without the Kotlin plugin the
+         * build still succeeds — AGP just ignores the .kt files — and the app dies
+         * at launch with ClassNotFoundException: the source is there, the class is
+         * not. Pinned to 2.0.21 to match the Kotlin version Gradle 8.14.3 embeds.
+         */
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+}

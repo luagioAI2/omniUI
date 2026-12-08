@@ -29,3 +29,12 @@ Thumbs.db
 .idea/
 .vscode/
 *.log
+
+# Android build output and machine-specific paths
+examples/*/android/local.properties
+examples/*/android/.gradle/
+examples/*/android/app/.cxx/
+examples/*/android/app/build/
+examples/*/android/build/
+examples/*/android/app/src/main/assets/omni/
+build/apk/

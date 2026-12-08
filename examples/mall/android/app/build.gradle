@@ -1,0 +1,123 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// The framework sources live at the repo root; this module only supplies the app.
+def repoRoot = file('../../../..')
+
+android {
+    namespace 'dev.omniui.mall'
+    compileSdk 36
+
+    /*
+     * Pinned explicitly. Without this AGP picks its own default (27.0.12077973 for
+     * this AGP version), which will not match what is installed — and the error
+     * reads "did not have a source.properties file", which sounds like a corrupt
+     * download rather than a version mismatch.
+     *
+     * Override with -PndkVersion=... to build against a different toolchain.
+     */
+    ndkVersion project.findProperty('ndkVersion') ?: '27.2.12479018'
+
+    defaultConfig {
+        applicationId 'dev.omniui.mall'
+        minSdk 24
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+
+        ndk {
+            // One ABI per build. The emulator on this machine is x86_64, a phone is
+            // arm64-v8a. Override with -Pabi=x86_64 when installing on the emulator.
+            abiFilters(*((project.findProperty('abi') ?: 'arm64-v8a').toString().split(',')))
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_shared'
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path new File(repoRoot, 'packages/android/src/main/cpp/CMakeLists.txt')
+            version '3.22.1'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        // Must match compileOptions or the build fails with a jvmTarget mismatch
+        // that points at the Kotlin plugin rather than the real cause.
+        jvmTarget = '17'
+    }
+
+    sourceSets {
+        main {
+            // The renderer lives in packages/android so a second app can reuse it;
+            // pointing the source set at it avoids maintaining a duplicate copy.
+            java.srcDirs += [new File(repoRoot, 'packages/android/src/main/kotlin')]
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+            // Signed with the debug key so the APK installs without a keystore.
+            // This is a test build, not a store submission.
+            signingConfig signingConfigs.debug
+        }
+    }
+}
+
+/*
+ * Copy the compiled bundle into assets before anything is packaged.
+ *
+ * The bundle is a build product of `npm run build:android`, so it is not checked
+ * in. Wiring the copy here means `./gradlew assembleDebug` cannot produce an APK
+ * with a stale or missing bundle — the failure mode that wastes the most time
+ * when testing on a device.
+ */
+def bundleSource = new File(repoRoot, 'examples/mall/android-assets')
+def imagesSource = new File(repoRoot, 'examples/mall/assets')
+def assetsDir = file('src/main/assets/omni')
+
+tasks.register('syncBundle', Copy) {
+    from bundleSource
+    into assetsDir
+    include 'android.js', 'tokens.json'
+    doFirst {
+        if (!new File(bundleSource, 'android.js').exists()) {
+            throw new GradleException(
+                "android.js is missing from ${bundleSource}.\n" +
+                "Run `npm run build:android` at the repo root first.")
+        }
+    }
+}
+
+/*
+ * The demo's photos, copied under `omni/images/` so the page's original
+ * `./assets/x.jpg` path can be resolved without rewriting the pages.
+ */
+tasks.register('syncImages', Copy) {
+    from imagesSource
+    into new File(assetsDir, 'images')
+}
+
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('Assets') }.configureEach {
+    dependsOn tasks.named('syncBundle'), tasks.named('syncImages')
+}
+
+dependencies {
+    // WindowCompat, ViewCompat, WindowInsetsCompat, and androidx PathParser for icons.
+    implementation 'androidx.core:core-ktx:1.17.0'
+}

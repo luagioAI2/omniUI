@@ -88,7 +88,42 @@ class OmniHost(
     }
 
     // A silent startup is the classic failure: JS booted, committed nothing.
-    if (!ready) listener.onLog("warn", "bundle evaluated but committed no frame")
+    if (!ready) {
+      listener.onLog("warn", "bundle evaluated but committed no frame")
+      diagnose()
+    }
+  }
+
+  /**
+   * Asks the runtime what it actually has, instead of guessing from symptoms.
+   *
+   * "Committed no frame" and "host call returned nothing" are the same bug seen
+   * twice when the host object is not reachable, so this prints its own state.
+   */
+  private fun diagnose() {
+    val probe = """
+      (function(){
+        var parts = [];
+        parts.push('host=' + typeof globalThis.__omniHost);
+        parts.push('native=' + typeof globalThis.__omniNative);
+        var found = [];
+        for (var key in globalThis) { if (/omni/i.test(key)) found.push(key); }
+        parts.push('globals=[' + found.join(',') + ']');
+        try {
+          var h = globalThis.__omniHost;
+          parts.push('keys=[' + Object.keys(h).join(',') + ']');
+          parts.push('invoke=' + typeof h.invoke);
+          parts.push('setViewport=' + typeof h.setViewport);
+        } catch (e) { parts.push('probe threw: ' + e.message); }
+        return parts.join(' ');
+      })();
+    """.trimIndent()
+    val result = try {
+      runtime.eval(probe, "diagnose.js")
+    } catch (error: Throwable) {
+      "failed: ${error.message}"
+    }
+    listener.onLog("info", "diagnose → $result")
   }
 
   /** Push a tap (or any action id) into the page. */
@@ -117,27 +152,49 @@ class OmniHost(
   }
 
   fun setViewport(width: Int, height: Int) {
-    call("setViewport", "[$width,$height]")
+    invoke("setViewport", "[$width,$height]")
   }
 
   fun setScheme(dark: Boolean) {
-    call("setScheme", quote(if (dark) "dark" else "light"))
+    invoke("setScheme", quote(if (dark) "dark" else "light"))
   }
 
   private fun send(eventJson: String) {
-    call("dispatch", eventJson)
+    invoke("dispatch", eventJson)
   }
 
-  /** `__omniHost[name](arg)` — the object `examples/mall/src/android.ts` installs. */
-  private fun call(name: String, arg: String) {
+  /**
+   * Calls `__omniInvoke(name, argJson)` — the adapter installed by
+   * `examples/mall/src/android.ts`.
+   *
+   * One string in, one string out. Pointing the shell at `__omniHost.setViewport`
+   * directly was the first attempt and it failed silently: JNI passes a single
+   * string against a two-number signature, so nothing happened and no frame was
+   * ever committed.
+   */
+  private fun invoke(name: String, arg: String) {
+    val payload = "{\"name\":" + quote(name) + ",\"arg\":" + quote(arg) + "}"
+    call("__omniInvoke", payload)
+  }
+
+  /** Calls a global JS function with one string argument. */
+  private fun call(path: String, arg: String) {
     val result = try {
-      runtime.call("__omniHost.$name", arg)
+      // Fully qualified by the caller. An earlier version prepended "__omniHost."
+      // here, which quietly turned "__omniInvoke" into "__omniHost.__omniInvoke"
+      // and produced a "not a function" for a global that plainly existed.
+      runtime.call(path, arg)
     } catch (error: JsError) {
-      listener.onLog("error", "host call $name failed: ${error.message}")
+      listener.onLog("error", "host call $path failed: ${error.message}")
       return
     }
+    /*
+     * Only a missing function is worth warning about. `invoke` returns "" on
+     * success, which used to arrive here as null and log a false alarm on every
+     * layout pass.
+     */
     if (result == null) {
-      listener.onLog("warn", "host call $name returned nothing (is __omniHost installed?)")
+      listener.onLog("warn", "host call $path returned nothing")
     }
   }
 

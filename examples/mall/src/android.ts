@@ -107,9 +107,71 @@ const api: HostApi = {
   },
 };
 
-// Exposed so the Kotlin shell can reach in. Kept as a single object so there is
-// exactly one thing for the native side to look up.
-Object.defineProperty(globalThis, '__omniHost', { value: api, configurable: false, writable: false });
+/*
+ * Exposed so the Kotlin shell can reach in, as one object there is exactly one
+ * thing to look up.
+ *
+ * A plain assignment rather than `Object.defineProperty`: with `writable: false`
+ * the property is non-writable *and* non-enumerable, and a host that looks it up
+ * by walking globals (or any runtime that snapshots them) will not see it. Plain
+ * assignment is also what every other global in this bundle uses, so there is one
+ * rule instead of two.
+ */
+/*
+ * The shell calls through `invoke(name, argJson)`, one string in and one string
+ * out, because the JNI boundary is deliberately string-only.
+ *
+ * A first attempt pointed the shell at `__omniHost.setViewport` directly and
+ * passed "[390,844]" — which JS received as a single string argument against a
+ * two-number signature, so the call silently did nothing and no frame was ever
+ * committed. One adapter is cheaper than teaching JNI to marshal arrays.
+ */
+function invoke(payload: string): string {
+  /*
+   * One JSON argument, not two strings.
+   *
+   * The JNI boundary passes exactly one string per call, so the shell sends
+   * `{"name":…,"arg":…}` and this unpacks it. An earlier version declared two
+   * parameters and the shell's whole payload arrived as `name`, which produced
+   * "unknown host command: {...}".
+   */
+  const { name, arg } = JSON.parse(payload) as { name: string; arg: string };
+  const argJson = arg;
+  switch (name) {
+    case 'setViewport': {
+      const [width, height] = JSON.parse(argJson) as [number, number];
+      api.setViewport(width, height);
+      return '';
+    }
+    case 'setScheme': {
+      api.setScheme(JSON.parse(argJson) as string);
+      return '';
+    }
+    case 'dispatch': {
+      api.dispatch(argJson);
+      return '';
+    }
+    case 'setRange': {
+      api.setRange(argJson);
+      return '';
+    }
+    default:
+      throw new Error(`unknown host command: ${name}`);
+  }
+}
+
+(globalThis as Record<string, unknown>)['__omniHost'] = { invoke, ...api };
+
+/*
+ * Also expose the adapter as a plain global function.
+ *
+ * The shell reaches into `__omniHost.invoke` by walking a dotted path, and on
+ * Android that lookup returned nothing while a probe of the same object showed
+ * `invoke=function`. Rather than debug the property walk on a device, the shell
+ * calls a global function whose name has no dots — one less thing that can be
+ * subtly wrong at the boundary.
+ */
+(globalThis as Record<string, unknown>)['__omniInvoke'] = invoke;
 
 bridge()?.tokens(tokenPayload());
 bridge()?.log('info', `omniui android host ready, ${Object.keys(pages).length} pages`);

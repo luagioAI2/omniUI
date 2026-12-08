@@ -79,9 +79,14 @@ static char *value_to_cstring(JSContext *ctx, JSValueConst value) {
   size_t len = 0;
   const char *text = JS_ToCStringLen(ctx, &len, value);
   if (text == NULL) {
-    char *fallback = (char *) malloc(8);
-    if (fallback) strcpy(fallback, "undefined");
-    return fallback;
+    /*
+     * strdup rather than malloc(8) + strcpy: "undefined" is nine characters plus
+     * a NUL, so the hand-sized buffer was two bytes short. A host build with glibc
+     * survived it because malloc rounds up; Android's FORTIFY does not, and the
+     * app died with "prevented 10-byte write into 8-byte buffer" the first time it
+     * ran on a device. Let the compiler count.
+     */
+    return strdup("undefined");
   }
   char *out = (char *) malloc(len + 1);
   if (out) {
@@ -178,7 +183,13 @@ static JSValue js_dispatch(JSContext *ctx, JSValueConst this_val, int argc, JSVa
     if (utf != NULL) {
       if (utf[0] == '!') {
         out = JS_ThrowInternalError(ctx, "%s", utf + 1);
-      } else if (utf[0] != '\0') {
+      } else {
+        /*
+         * An empty string is a real answer, not undefined. The first version only
+         * built a JS string for non-empty values, so Java's "" arrived in JS as
+         * undefined — the receiver's "no return value" and "returned ''" became
+         * indistinguishable, and the shell logged a successful call as a failure.
+         */
         out = JS_NewString(ctx, utf);
       }
       (*env)->ReleaseStringUTFChars(env, result, utf);
@@ -235,8 +246,9 @@ Java_dev_omniui_quickjs_QuickJs_nativeCreate(JNIEnv *env, jclass clazz, jlong me
                     JS_NewCFunction(omni->ctx, js_dispatch, "__omniNativeDispatch", 2));
   JS_FreeValue(omni->ctx, global);
 
-  LOGI("runtime created (limit=%lld, stack=%lld)", (long long) memory_limit,
-       (long long) stack_size);
+  /* %ld with `long`: MinGW's printf rejects %lld, and jlong is `long long` there
+   * only nominally. Casting narrows it for the log line, which is all this is. */
+  LOGI("runtime created (limit=%ld, stack=%ld)", (long) memory_limit, (long) stack_size);
   return (jlong) (intptr_t) omni;
 }
 
@@ -359,8 +371,13 @@ Java_dev_omniui_quickjs_QuickJs_nativeCall(JNIEnv *env, jclass clazz, jlong hand
 
   char *out;
   if (!JS_IsFunction(omni->ctx, target)) {
-    out = (char *) malloc(8);
-    if (out) strcpy(out, "undefined");
+    /*
+     * Report what the lookup actually found. "missing" of a function that a JS
+     * probe can see is a bridge bug, so say which it was instead of returning a
+     * bare "undefined" and leaving the caller to guess.
+     */
+    LOGE("not a function: %s (tag=%d)", fn_name ? fn_name : "?", JS_VALUE_GET_TAG(target));
+    out = strdup("undefined");
   } else {
     JSValue args[1];
     int argc = 0;

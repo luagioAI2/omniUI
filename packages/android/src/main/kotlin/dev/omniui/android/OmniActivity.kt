@@ -6,18 +6,19 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import dev.omniui.quickjs.QuickJs
 import dev.omniui.render.AppContextHolder
 import dev.omniui.render.Frame
 import dev.omniui.render.Node
 import dev.omniui.render.TokenTable
+import dev.omniui.render.TAG_FIELD_KEY
 import dev.omniui.render.ViewRenderer
 import org.json.JSONObject
 
@@ -102,14 +103,25 @@ abstract class OmniActivity : Activity(), OmniHost.Listener {
       insets
     }
 
-    // Back is routed through the page stack, not through the activity stack:
-    // popping a page must not destroy the platform component that renders it.
-    onBackInvokedDispatcher.registerOnBackInvokedCallback(
-      android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-    ) { goBack() }
+    /*
+     * Back is routed through the page stack, not the activity stack: popping a page
+     * must not destroy the platform component that renders it.
+     *
+     * `OnBackInvokedDispatcher` only exists from API 33. Calling it unconditionally
+     * compiles cleanly and then dies at launch on anything older with
+     * NoSuchMethodError — which is exactly what happened the first time this ran on
+     * an API 30 emulator. Older releases fall back to `onBackPressed` below.
+     */
+    if (android.os.Build.VERSION.SDK_INT >= 33) {
+      registerPredictiveBack()
+    }
 
     onShellReady(root)
+    // Boot first: the layout listener fires on the next frame and needs `host` to
+    // be ready. Registering it before `boot()` meant the first callback ran while
+    // `host` was still null, and the only retry (onResume) reports a stale size.
     boot()
+    reportViewportWhenMeasured()
   }
 
   private fun boot() {
@@ -131,6 +143,34 @@ abstract class OmniActivity : Activity(), OmniHost.Listener {
     }
   }
 
+  /**
+   * Dumps what the runtime actually sees, once, after boot.
+   *
+   * Written because "committed no frame" and "host call returned nothing" looked
+   * like two bugs while being one: the bundle ran but the object the shell looks
+   * up was not reachable. Asking the runtime directly beats guessing.
+   */
+  private fun diagnoseRuntime() {
+    val js = runtime ?: return
+    val probe = """
+      (function(){
+        var out = [];
+        out.push('typeof __omniHost=' + typeof globalThis.__omniHost);
+        out.push('typeof OmniAndroid=' + typeof globalThis.OmniAndroid);
+        var names = [];
+        for (var k in globalThis) { if (k.indexOf('omni') >= 0 || k.indexOf('Omni') >= 0) names.push(k); }
+        out.push('globals=' + names.join(','));
+        return out.join(' | ');
+      })();
+    """.trimIndent()
+    val result = try {
+      js.eval(probe, "diagnose.js")
+    } catch (error: Throwable) {
+      "probe failed: ${error.message}"
+    }
+    android.util.Log.i("OmniUI", "diagnose: $result")
+  }
+
   // --------------------------------------------------------------- callbacks
 
   override fun onTokens(tokens: TokenTable) {
@@ -141,17 +181,22 @@ abstract class OmniActivity : Activity(), OmniHost.Listener {
   override fun onFrame(frame: Frame, tokens: TokenTable) {
     this.tokens = tokens
     val renderer = ViewRenderer(this, tokens, dark)
-    val view = renderer.render(frame.root) { action -> onAction(action) }
+    /*
+     * The renderer reuses views from the previous frame by key, so focus, caret,
+     * scroll position and pressed state survive. An earlier version rebuilt the
+     * tree here on every commit; typing into the login form then lost the field
+     * mid-keystroke and the keyboard closed itself.
+     */
+    val structural = renderer.renderInto(container, frame.root) { action -> onAction(action) }
     renderer.warnings.forEach { warn(it) }
 
-    container.removeAllViews()
-    container.addView(view, FrameLayout.LayoutParams(
-      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
-    ))
     lastFrame = frame
     applySafeArea(frame)
     applyAppearance(frame)
-    reportRanges(frame, view)
+    // List ranges depend on the viewport and the tree; only re-report when the
+    // structure changed, otherwise a range report would produce a frame that
+    // produces a range report.
+    if (structural) reportRanges(frame, container)
   }
 
   override fun onEffect(effect: JSONObject) {
@@ -190,19 +235,35 @@ abstract class OmniActivity : Activity(), OmniHost.Listener {
    * `topFill` / `bottomFill` paint the area the page asked to extend into;
    * everything else keeps its content out of the system bars.
    */
+  /**
+   * Applies the safe area, touching layout only when something actually changed.
+   *
+   * The unconditional `setPadding` + `requestLayout` here was the reason the
+   * keyboard kept closing: showing the IME changes the insets, which rebuilt the
+   * layout, which dropped focus from the field the user was typing into. Padding
+   * that is already correct must not request a new pass.
+   */
   private fun applySafeArea(frame: Frame) {
     val top = if (frame.topFill != null) insetTop else 0
     val bottom = if (frame.bottomFill != null) insetBottom else 0
 
-    (statusBarFill.layoutParams as FrameLayout.LayoutParams).height = top
-    (navBarFill.layoutParams as FrameLayout.LayoutParams).height = bottom
+    fun setHeight(view: View, height: Int) {
+      val params = view.layoutParams as FrameLayout.LayoutParams
+      if (params.height != height) {
+        params.height = height
+        view.layoutParams = params
+      }
+    }
+    setHeight(statusBarFill, top)
+    setHeight(navBarFill, bottom)
     tokens.color(frame.topFill, dark)?.let { statusBarFill.setBackgroundColor(it.argb) }
     tokens.color(frame.bottomFill, dark)?.let { navBarFill.setBackgroundColor(it.argb) }
 
     // Content always respects the bars; a page that fills them is already covered
     // by the fill views, so only the remainder is padded here.
-    container.setPadding(0, insetTop, 0, insetBottom)
-    root.requestLayout()
+    if (container.paddingTop != insetTop || container.paddingBottom != insetBottom) {
+      container.setPadding(0, insetTop, 0, insetBottom)
+    }
   }
 
   private fun applyAppearance(frame: Frame) {
@@ -218,10 +279,16 @@ abstract class OmniActivity : Activity(), OmniHost.Listener {
       host?.setScheme(dark)
     }
     // Icons in the system bars must contrast with whatever the page painted there.
-    window.insetsController?.setSystemBarsAppearance(
-      if (dark) 0 else WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
-      WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
-    )
+    /*
+     * `window.insetsController` is API 30+ and its constants are too. The compat
+     * controller does the same thing on every release and, unlike a raw API call,
+     * cannot compile into a NoSuchMethodError on the min-Sdk-24 devices this app
+     * still supports.
+     */
+    WindowInsetsControllerCompat(window, window.decorView).apply {
+      isAppearanceLightStatusBars = !dark
+      isAppearanceLightNavigationBars = !dark
+    }
   }
 
   /**
@@ -258,7 +325,18 @@ abstract class OmniActivity : Activity(), OmniHost.Listener {
     // Composite ids carry both the element id and the intent, which keeps the
     // bridge at four channels instead of one per event kind.
     when {
-      action.startsWith("change:") -> host?.dispatchChange(action.removePrefix("change:"), "")
+      /*
+       * "change:<id>:<value>" — the value travels in the action string because the
+       * bridge passes one string per call. Sending an empty value here would reset
+       * the page's state on every keystroke.
+       */
+      action.startsWith("change:") -> {
+        val rest = action.removePrefix("change:")
+        val split = rest.indexOf(':')
+        val id = if (split > 0) rest.substring(0, split) else rest
+        val value = if (split > 0) rest.substring(split + 1) else ""
+        host?.dispatchChange(id, value)
+      }
       action.startsWith("toggle:") -> {
         val rest = action.removePrefix("toggle:")
         val split = rest.lastIndexOf(':')
@@ -269,14 +347,96 @@ abstract class OmniActivity : Activity(), OmniHost.Listener {
     }
   }
 
+  /**
+   * Registers the API 33+ back callback.
+   *
+   * Isolated in its own method so the `OnBackInvokedDispatcher` class is only
+   * resolved on releases that have it — a plain `if` in `onCreate` still verifies
+   * the class at load time on some runtimes.
+   */
+  @android.annotation.TargetApi(33)
+  private fun registerPredictiveBack() {
+    onBackInvokedDispatcher.registerOnBackInvokedCallback(
+      android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+    ) { goBack() }
+  }
+
+  /** Back handling for API 24–32, where the dispatcher does not exist. */
+  @Deprecated("Superseded by OnBackInvokedDispatcher on API 33+")
+  override fun onBackPressed() {
+    goBack()
+  }
+
+  /**
+   * Walks the live tree for the field that currently has focus.
+   *
+   * Returns the view plus its selection, so a rebuild can put the caret back where
+   * the user left it rather than jumping to the end.
+   */
+  private fun findFocusedField(root: View): android.widget.EditText? {
+    if (root is android.widget.EditText && root.hasFocus()) return root
+    if (root is ViewGroup) {
+      for (index in 0 until root.childCount) {
+        findFocusedField(root.getChildAt(index))?.let { return it }
+      }
+    }
+    return null
+  }
+
+  private fun findFieldByKey(root: View, key: String): android.widget.EditText? {
+    if (root is android.widget.EditText && root.getTag(TAG_FIELD_KEY) == key) return root
+    if (root is ViewGroup) {
+      for (index in 0 until root.childCount) {
+        findFieldByKey(root.getChildAt(index), key)?.let { return it }
+      }
+    }
+    return null
+  }
+
+  companion object {
+    /**
+     * Tag slot holding a field's node key.
+     *
+     * A plain constant rather than an `R.id`: the renderer lives in a library
+     * package that has no resources of its own, and a tag is just an integer.
+     */
+    const val FIELD_KEY_TAG = 0x0F1E0001
+  }
+
   private fun goBack() {
     if (lastFrame?.backGesture == false) return
     host?.dispatchBack()
   }
 
+  /*
+   * The viewport is reported from a global layout listener, not from onResume.
+   *
+   * `onResume` runs before the first layout pass, so `container.width` is still 0 —
+   * and `setViewport` ignores a size that has not changed, so reporting 0x0 there
+   * means no render is ever requested and the screen stays blank. That is exactly
+   * what the first device run showed: bundle booted, host reachable, zero frames.
+   */
+  private var lastWidth = 0
+  private var lastHeight = 0
+
+  private fun reportViewportWhenMeasured() {
+    root.viewTreeObserver.addOnGlobalLayoutListener {
+      val width = container.width - container.paddingLeft - container.paddingRight
+      val height = container.height - container.paddingTop - container.paddingBottom
+      if (width <= 0 || height <= 0) return@addOnGlobalLayoutListener
+      if (width == lastWidth && height == lastHeight) return@addOnGlobalLayoutListener
+      lastWidth = width
+      lastHeight = height
+      host?.setScheme(dark)
+      host?.setViewport(width, height)
+    }
+  }
+
   override fun onResume() {
     super.onResume()
-    host?.setViewport(container.width, container.height)
+    // A no-op until layout has produced a real size; the listener above is the
+    // authoritative source.
+    if (lastWidth > 0 && lastHeight > 0) host?.setViewport(lastWidth, lastHeight)
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {

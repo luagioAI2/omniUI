@@ -194,7 +194,16 @@ object Snapshot {
 
   private fun sorted(source: JSONObject): JSONObject {
     val out = JSONObject()
-    for (key in source.keySet().sorted()) out.put(key, source.get(key))
+    /*
+     * `keys()` rather than `keySet()`: Android ships its own org.json, whose
+     * JSONObject predates keySet(). Code that compiles against the JVM's
+     * org.json fails here with "Unresolved reference: keySet" — a build error
+     * that only appears once the Kotlin plugin is actually compiling.
+     */
+    val names = ArrayList<String>()
+    val iterator = source.keys()
+    while (iterator.hasNext()) names.add(iterator.next())
+    for (key in names.sorted()) out.put(key, source.get(key))
     return out
   }
 }
