@@ -17,8 +17,8 @@ const DEFAULT_ALIAS: Record<string, string> = {
   '@omniui/web': 'packages/web/src/index.ts',
 };
 
-function readConfig(appDir: string): AppConfig {
-  const path = join(appDir, 'omniui.config.json');
+function readConfig(appDir: string, configName = 'omniui.config.json'): AppConfig {
+  const path = join(appDir, configName);
   try {
     return JSON.parse(readFileSync(path, 'utf8')) as AppConfig;
   } catch {
@@ -53,25 +53,32 @@ function extractTokens(entry: string, alias: Record<string, string>): unknown {
 function main(): void {
   const target = process.argv[2];
   if (!target) {
-    console.error('usage: omniui <app-dir>');
+    console.error('usage: omniui <app-dir> [--config omniui.config.json] [--name app.js]');
     process.exit(1);
   }
 
+  const flags = process.argv.slice(3);
+  const flag = (name: string): string | undefined => {
+    const index = flags.indexOf(name);
+    return index >= 0 ? flags[index + 1] : undefined;
+  };
+
   const root = process.cwd();
   const appDir = resolve(root, target);
-  const config = readConfig(appDir);
+  const config = readConfig(appDir, flag('--config') ?? 'omniui.config.json');
   const alias = { ...DEFAULT_ALIAS, ...(config.alias ?? {}) };
   const entry = resolve(appDir, config.entry ?? 'src/app.ts');
   const outDir = resolve(appDir, config.outDir ?? '.');
+  const outName = flag('--name') ?? 'app.js';
   mkdirSync(outDir, { recursive: true });
 
   const started = Date.now();
   const result = bundle({ entry, alias, globalName: config.global ?? 'OmniUIApp' });
-  const outFile = join(outDir, 'app.js');
+  const outFile = join(outDir, outName);
   writeFileSync(outFile, result.code, 'utf8');
   const elapsed = Date.now() - started;
 
-  console.log(`✓ ${target} → app.js  ${kb(result.bytes)}  (${result.modules.length} modules, ${elapsed} ms)`);
+  console.log(`✓ ${target} → ${outName}  ${kb(result.bytes)}  (${result.modules.length} modules, ${elapsed} ms)`);
   for (const module of result.modules) console.log(`    ${module}`);
 
   if (config.theme) {

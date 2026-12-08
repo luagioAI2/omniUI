@@ -1,0 +1,6 @@
+{
+  "entry": "src/android.ts",
+  "theme": "src/theme.ts",
+  "global": "OmniAndroid",
+  "outDir": "android-assets"
+}

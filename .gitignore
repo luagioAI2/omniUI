@@ -6,6 +6,14 @@ dist/
 examples/*/app.js
 examples/*/tokens.json
 examples/*/schema.json
+examples/*/android-assets/
+
+# native build output
+packages/android/build/
+*.so
+*.dll
+*.o
+hs_err_pid*.log
 
 # local notes / reverse-engineering scratch
 .notes/

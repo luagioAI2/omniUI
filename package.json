@@ -11,11 +11,14 @@
     "packages/web"
   ],
   "scripts": {
-    "build": "npm run build:check && npm run build:example && npm run docs",
+    "build": "npm run build:check && npm run build:example && npm run build:android && npm run docs",
     "build:check": "tsc -p tsconfig.json",
     "build:example": "node build/packages/codegen/src/cli.js examples/mall",
-    "docs": "node scripts/gen-docs.mjs",
+    "build:android": "node build/packages/codegen/src/cli.js examples/mall --config omniui.android.json --name android.js",
+    "docs": "node scripts/gen-docs.mjs && node scripts/emit-icons.mjs",
     "test": "npm run build:check && node --import ./tests/register.mjs --test \"build/tests/unit/*.test.js\"",
+    "test:headless": "node scripts/headless.mjs",
+    "test:android": "node scripts/android-host-check.mjs",
     "test:e2e": "node tests/e2e/run.mjs",
     "serve": "node scripts/serve.mjs",
     "clean": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\""
